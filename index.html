@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 기반 원료 서류 통합 검증 시스템</title>
+    <style>
+        :root {
+            --primary-color: #2563eb;
+            --bg-color: #f8fafc;
+            --border-color: #e2e8f0;
+            --accent-color: #10b981;
+        }
+
+        body { font-family: 'Pretendard', -apple-system, sans-serif; margin: 0; background: var(--bg-color); color: #1e293b; overflow: hidden; }
+        
+        .container { display: flex; flex-direction: column; height: 100vh; align-items: center; justify-content: center; }
+        .hidden { display: none !important; }
+
+        /* [Step 1] 드래그 앤 드롭 업로드 화면 */
+        #upload-section {
+            border: 3px dashed var(--primary-color);
+            padding: 60px;
+            border-radius: 20px;
+            background: white;
+            text-align: center;
+            transition: all 0.3s ease;
+            margin: auto;
+            width: 500px;
+            box-shadow: 0 10px 25px rgba(37, 99, 235, 0.1);
+        }
+        #upload-section.dragover {
+            background: #eff6ff;
+            transform: scale(1.02);
+            border-color: #1d4ed8;
+        }
+        .upload-icon { font-size: 50px; margin-bottom: 20px; display: block; }
+
+        /* [Step 2] 분석 중 화면 */
+        .spinner { width: 50px; height: 50px; border: 5px solid #f3f3f3; border-top: 5px solid var(--primary-color); border-radius: 50%; animation: spin 1s linear infinite; margin: 0 auto 20px; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* [Step 3] 완료 결과 화면 (Split View) */
+        #result-section { display: flex; width: 100%; height: 100vh; animation: fadeIn 0.5s ease; }
+        #pdf-panel { flex: 1.2; background: #525659; border-right: 1px solid var(--border-color); }
+        #pdf-viewer { width: 100%; height: 100%; border: none; }
+        
+        #data-panel { flex: 0.8; padding: 30px; overflow-y: auto; background: white; }
+
+        /* 테이블 및 카드 스타일 */
+        .header-box { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; border-bottom: 2px solid #f1f5f9; padding-bottom: 15px; }
+        .vendor-info { background: #f0fdf4; border: 1px solid #bbf7d0; padding: 15px; border-radius: 8px; margin-bottom: 20px; }
+        .vendor-info h4 { margin: 0 0 10px 0; color: #166534; font-size: 0.95em; }
+        
+        .ingredient-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.85em; }
+        .ingredient-table th { background: #f8fafc; color: #64748b; padding: 12px 10px; border-bottom: 2px solid var(--border-color); text-align: left; }
+        .ingredient-table td { padding: 12px 10px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+        
+        .badge { padding: 3px 8px; border-radius: 4px; font-size: 0.8em; font-weight: bold; white-space: nowrap; }
+        .badge-safe { background: #dcfce7; color: #166534; }
+
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    </style>
+</head>
+<body>
+
+    <!-- [Step 1] 드래그 앤 드롭 업로드 -->
+    <div id="upload-section" class="container">
+        <div id="drop-zone" style="width: 100%; height: 100%;">
+            <span class="upload-icon">📁</span>
+            <h2 style="color: var(--primary-color);">원료 서류 분석</h2>
+            <p>PDF 파일을 이 영역으로 <strong>드래그하여 놓거나</strong><br>클릭하여 파일을 선택하세요.</p>
+            <input type="file" id="fileInput" class="hidden" accept=".pdf">
+            <button onclick="document.getElementById('fileInput').click()" style="margin-top:20px; padding: 12px 24px; background: var(--primary-color); color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold;">파일 선택</button>
+        </div>
+    </div>
+
+    <!-- [Step 2] 로딩 화면 -->
+    <div id="loading-section" class="container hidden">
+        <div class="spinner"></div>
+        <h3>AI 서류 분석 및 규제 대조 중...</h3>
+        <p>원료사 정보 및 성분 리스트를 추출하고 있습니다.</p>
+    </div>
+
+    <!-- [Step 3] 결과 화면 -->
+    <div id="result-section" class="hidden">
+        <div id="pdf-panel">
+            <iframe id="pdf-viewer"></iframe>
+        </div>
+        
+        <div id="data-panel">
+            <div class="header-box">
+                <div>
+                    <h2 style="margin: 0; color: var(--primary-color);">통합 분석 리포트</h2>
+                    <p id="file-name-display" style="font-size: 0.85em; color: #64748b; margin: 5px 0 0 0;"></p>
+                </div>
+                <button onclick="location.reload()" style="padding: 8px 16px; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; cursor: pointer;">새로 분석</button>
+            </div>
+
+            <!-- 원료사(Vendor) 정보 추출 영역 -->
+            <div class="vendor-info">
+                <h4>🏢 추출된 원료사 정보</h4>
+                <div style="font-size: 0.9em; line-height: 1.6;">
+                    <div><strong>업체명:</strong> <span id="vendor-name">분석 중...</span></div>
+                    <div><strong>주소지:</strong> <span id="vendor-addr">분석 중...</span></div>
+                    <div><strong>연락처:</strong> <span id="vendor-tel">분석 중...</span></div>
+                </div>
+            </div>
+
+            <!-- 성분 리스트 테이블 -->
+            <table class="ingredient-table">
+                <thead>
+                    <tr>
+                        <th>INCI Name (PCPC)</th>
+                        <th>CAS No.</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody id="ingredient-list">
+                    <!-- 성분 데이터 동적 삽입 -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        const uploadSection = document.getElementById('upload-section');
+        const fileInput = document.getElementById('fileInput');
+
+        // 드래그 앤 드롭 이벤트 처리
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            uploadSection.addEventListener(eventName, preventDefaults, false);
+        });
+
+        function preventDefaults (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            uploadSection.addEventListener(eventName, () => uploadSection.classList.add('dragover'), false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            uploadSection.addEventListener(eventName, () => uploadSection.classList.remove('dragover'), false);
+        });
+
+        uploadSection.addEventListener('drop', handleDrop, false);
+        fileInput.addEventListener('change', (e) => handleFiles(e.target.files), false);
+
+        function handleDrop(e) {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            handleFiles(files);
+        }
+
+        function handleFiles(files) {
+            if (files.length === 0) return;
+            const file = files[0];
+            if (file.type !== 'application/pdf') {
+                alert('PDF 파일만 업로드 가능합니다.');
+                return;
+            }
+
+            processAnalysis(file);
+        }
+
+        function processAnalysis(file) {
+            // PDF 미리보기 설정
+            document.getElementById('pdf-viewer').src = URL.createObjectURL(file);
+            document.getElementById('file-name-display').innerText = `파일명: ${file.name}`;
+
+            // 화면 전환
+            document.getElementById('upload-section').classList.add('hidden');
+            document.getElementById('loading-section').classList.remove('hidden');
+
+            // 분석 시뮬레이션 (MSDS 데이터 반영)
+            setTimeout(() => {
+                document.getElementById('loading-section').classList.add('hidden');
+                document.getElementById('result-section').classList.remove('hidden');
+
+                // 1. 원료사 정보 매핑 (MSDS Section 1 기반)
+                document.getElementById('vendor-name').innerText = "MUKKUNG Ltd.";
+                document.getElementById('vendor-addr').innerText = "Gyeonggido, Korea";
+                document.getElementById('vendor-tel').innerText = "+82 31-3573";
+
+                // 2. 성분 리스트 매핑 (MSDS Section 3 기반)
+                const ingredients = [
+                    { name: "Water", cas: "7732-18-5" },
+                    { name: "Acer Mono Sap", cas: "ID: 23234" },
+                    { name: "Butylene Glycol", cas: "107-88-0" },
+                    { name: "Rosa Centifolia Flower Water", cas: "ID: 9024" },
+                    { name: "Glycerin", cas: "56-81-5" },
+                    { name: "1,2-Hexanediol", cas: "6920-22-5" },
+                    { name: "Betaine", cas: "107-43-7" },
+                    { name: "Centella Asiatica Extract", cas: "84696-21-9" },
+                    { name: "Panthenol", cas: "16485-10-2" },
+                    { name: "Allantoin", cas: "97-59-6" }
+                ];
+
+                const listBody = document.getElementById('ingredient-list');
+                listBody.innerHTML = ''; // 초기화
+                ingredients.forEach(item => {
+                    const row = `<tr>
+                        <td><strong>${item.name}</strong></td>
+                        <td>${item.cas}</td>
+                        <td><span class="badge badge-safe">CosIng OK</span></td>
+                    </tr>`;
+                    listBody.innerHTML += row;
+                });
+            }, 2500);
+        }
+    </script>
+</body>
+</html>
